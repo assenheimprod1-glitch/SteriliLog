@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { identity, workspace } from "@/lib/data/read";
+import { identity, runningCycleSelect, workspaceContext, workspaceDevices, workspaceInstruments } from "@/lib/data/read";
 import { startDemo, stopDemo, resultsDemo, updateDemo } from "@/lib/data/demo";
 import { AppError } from "@/lib/data/shared";
 import { noStore } from "@/lib/supabase/config";
+import { serverSupabase } from "@/lib/supabase/server";
 import { canOperate } from "@/lib/domain";
 import {
   businessSchema, cancelSchema, correctionSchema, finishSchema, instrumentSchema, onboardingSchema,
@@ -38,17 +39,19 @@ function result<T>({ data, error }: { data: T; error: { code: string; message: s
 }
 
 async function mutation(input: Action, expectedActor: string | null) {
-  const auth = await identity();
-  if (!auth || expectedActor && auth.profile.id !== expectedActor) throw new AppError("error", 401);
-  const { client: db, profile } = auth;
   if (input.action === "onboard") {
-    if (!db) throw new AppError("error", 403);
-    const id = result(await db.rpc("setup_workspace", { p: input.payload }));
+    const auth = await identity();
+    if (!auth || expectedActor && auth.profile.id !== expectedActor) throw new AppError("error", 401);
+    if (!auth.client) throw new AppError("error", 403);
+    const id = result(await auth.client.rpc("setup_workspace", { p: input.payload }));
     (await cookies()).set("sterililog-language", input.payload.profile.preferred_language, { path: "/", sameSite: "lax", maxAge: 31536000 });
     return id;
   }
-  const ws = await workspace();
-  if (!ws) throw new AppError("error", 403);
+  const ws = await workspaceContext();
+  if (!ws) throw new AppError("error", (await identity()) ? 403 : 401);
+  const { profile } = ws;
+  if (expectedActor && profile.id !== expectedActor) throw new AppError("error", 401);
+  const db = ws.demo ? null : await serverSupabase();
   if (input.action === "profile") {
     if (db) result(await db.from("profiles").update(input.payload).eq("id", profile.id));
     else await updateDemo(state => Object.assign(state.profile, input.payload));
@@ -68,8 +71,16 @@ async function mutation(input: Action, expectedActor: string | null) {
       if (ws.role !== "owner") throw new AppError("error", 403);
   }
   switch (input.action) {
-    case "start":
-      return db ? result(await db.rpc("start_cycle", { p: input.payload })) : startDemo(input.payload);
+    case "start": {
+      if (!db) return startDemo(input.payload);
+      const id = result(await db.rpc("start_cycle", { p: input.payload }));
+      if (!id) throw new AppError("error", 503);
+      const { data: running, error } = await db.from("sterilization_cycles").select(runningCycleSelect)
+        .eq("id", id).eq("business_id", business).eq("status", "in_progress").maybeSingle().retry(false);
+      if (error) console.error(error.message);
+      // The write has committed even if the timer snapshot could not be read.
+      return { id, running };
+    }
     case "stop":
       return db ? result(await db.rpc("stop_cycle", { i: input.id, observed_end: input.payload.observed_end })) :
         stopDemo(input.id, input.payload.observed_end);
@@ -101,13 +112,13 @@ async function mutation(input: Action, expectedActor: string | null) {
       return result(await db.rpc("record_results", { i: input.id, p: fields }));
     }
     case "business":
-      if (input.payload.default_sterilizer_id && !ws.sterilizers.some(s => s.id === input.payload.default_sterilizer_id && s.is_active)) throw new AppError("required", 400);
+      if (input.payload.default_sterilizer_id && !(await workspaceDevices(business)).some(s => s.id === input.payload.default_sterilizer_id && s.is_active)) throw new AppError("required", 400);
       if (db) result(await db.from("businesses").update(input.payload).eq("id", business));
       else await updateDemo(state => Object.assign(state.business, input.payload));
       return business;
     case "sterilizer": {
       const { id, ...fields } = input.payload;
-      if (id && !ws.sterilizers.some(s => s.id === id)) throw new AppError("notFound", 404);
+      if (id && !(await workspaceDevices(business)).some(s => s.id === id)) throw new AppError("notFound", 404);
       if (!db) return updateDemo(state => {
         const existing = state.sterilizers.find(s => s.id === id);
         if (existing) return Object.assign(existing, fields).id;
@@ -120,7 +131,7 @@ async function mutation(input: Action, expectedActor: string | null) {
     }
     case "instrument": {
       const { id, ...fields } = input.payload;
-      if (id && !ws.instruments.some(i => i.id === id)) throw new AppError("notFound", 404);
+      if (id && !(await workspaceInstruments(business)).some(i => i.id === id)) throw new AppError("notFound", 404);
       if (!db) return updateDemo(state => {
         const existing = state.instruments.find(i => i.id === id);
         if (existing) return Object.assign(existing, fields).id;
@@ -133,7 +144,7 @@ async function mutation(input: Action, expectedActor: string | null) {
     }
     case "program": {
       const { id, ...fields } = input.payload;
-      if (!ws.sterilizers.some(s => s.id === fields.sterilizer_id)) throw new AppError("notFound", 404);
+      if (!(await workspaceDevices(business)).some(s => s.id === fields.sterilizer_id)) throw new AppError("notFound", 404);
       if (db) return result(await db.rpc("save_program", { p: input.payload }));
       return updateDemo(state => {
         if (fields.is_active && fields.is_default) state.programs.forEach(row => {
@@ -162,7 +173,8 @@ export async function POST(request: NextRequest) {
     if (body.length > 400000) throw new AppError("required", 413);
     const input = actions.safeParse(JSON.parse(body));
     if (!input.success) throw new AppError("required", 400);
-    return NextResponse.json({ id: await mutation(input.data, request.headers.get("x-sterililog-actor")) }, { headers: noStore });
+    const receipt = await mutation(input.data, request.headers.get("x-sterililog-actor"));
+    return NextResponse.json(typeof receipt === "object" && receipt !== null ? receipt : { id: receipt }, { headers: noStore });
   } catch (error) {
     const failure = error instanceof AppError ? error : new AppError("error", error instanceof SyntaxError ? 400 : 503);
     if (!(error instanceof AppError || error instanceof SyntaxError)) console.error(error);

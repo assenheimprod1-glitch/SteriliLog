@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { dateKey, dateBoundary, defaultPreferences, defaultTimezone, elapsedSeconds, type Cycle, type Workspace, type Correction } from "@/lib/domain";
+import { dateKey, dateBoundary, defaultPreferences, defaultTimezone, elapsedSeconds, runningCycleSummary, type Cycle, type Workspace, type Correction } from "@/lib/domain";
 import { AppError, type Filters, matchingInstrumentPresets, uuidPattern } from "./shared";
 import type { StartInput, FinishInput, CorrectionInput } from "@/lib/validation";
 import { demoMode } from "@/lib/supabase/config";
@@ -90,14 +90,18 @@ function createCycle(state: Demo, p: StartInput, number: number, started: string
 }
 export function startDemo(p: StartInput) {
   return updateDemo(state => {
-    if (state.requests[p.request_id]) return state.requests[p.request_id];
+    const id = state.requests[p.request_id];
+    if (id) {
+      const existing = state.cycles.find(c => c.id === id && c.status === "in_progress");
+      return { id, running: existing ? runningCycleSummary(existing) : null };
+    }
     const sameDevice = state.cycles.filter(c => c.sterilizer_id === p.sterilizer_id);
     if (sameDevice.some(c => c.status === "in_progress")) throw new AppError("activeExists", 409);
     const number = Math.max(0, ...sameDevice.map(c => c.cycle_number)) + 1;
     const cycle = createCycle(state, p, number, new Date().toISOString());
     state.cycles.unshift(cycle);
     state.requests[p.request_id] = cycle.id;
-    return cycle.id;
+    return { id: cycle.id, running: runningCycleSummary(cycle) };
   });
 }
 

@@ -46,7 +46,7 @@ function Section({ icon, title, children, wide = false }: { icon: ReactNode; tit
   return <Card className={"form-card" + (wide ? " wide" : "")}><h2 className="form-heading">{icon}{title}</h2>{children}</Card>;
 }
 
-export function Settings({ ws, language }: { ws: Workspace; language: Language }) {
+export function Settings({ ws, language }: { ws: Omit<Workspace, "active">; language: Language }) {
   const t = translate(language);
   const prefs = ws.business.preferences;
   const [editor, setEditor] = useState("");

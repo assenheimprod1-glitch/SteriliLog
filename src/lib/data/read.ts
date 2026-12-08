@@ -2,7 +2,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { configured, demoMode } from "@/lib/supabase/config";
 import { serverSupabase } from "@/lib/supabase/server";
-import { dateBoundary, dateKey, defaultPreferences, type Profile, type Business, type Workspace, type Cycle, type Correction } from "@/lib/domain";
+import { dateBoundary, dateKey, defaultPreferences, runningCycleSummary, type Profile, type Business, type WorkspaceContext, type Cycle, type Correction, type RunningCycle } from "@/lib/domain";
 import { preferencesSchema } from "@/lib/validation";
 import { locale } from "@/lib/i18n";
 import { demoHistory, readDemo } from "./demo";
@@ -13,59 +13,107 @@ export function dataOrThrow<T>({ data, error }: { data: T; error: { message: str
   return data;
 }
 
-export const identity = cache(async () => {
-  if (demoMode) return { profile: (await readDemo()).profile, client: null };
+const demoState = cache(readDemo);
+const session = cache(async () => {
   if (!configured) return null;
   const client = await serverSupabase();
   const { data } = await client.auth.getClaims();
-  if (!data?.claims.sub) return null;
-  const row = dataOrThrow(await client.from("profiles").select("*").eq("id", data.claims.sub).single());
+  return data?.claims.sub ? { client, userId: data.claims.sub } : null;
+});
+
+export const identity = cache(async () => {
+  if (demoMode) return { profile: (await demoState()).profile, client: null };
+  const auth = await session();
+  if (!auth) return null;
+  const row = dataOrThrow(await auth.client.from("profiles").select("*").eq("id", auth.userId).single());
   if (!row) throw new AppError("loadError", 503);
   const profile: Profile = { ...row, preferred_language: locale(row.preferred_language) };
-  return { client, profile };
+  return { client: auth.client, profile };
 });
 
 const cycleSelect = "*,cycle_instruments(*)";
+export const runningCycleSelect = "id,sterilizer_id,cycle_number,started_at,sterilizer_name_snapshot";
 
-export const workspace = cache(async (): Promise<Workspace | null> => {
+export const workspaceContext = cache(async (): Promise<WorkspaceContext | null> => {
   if (demoMode) {
-    const { profile, business, role, sterilizers, instruments, programs, cycles } = await readDemo();
-    return { profile, business, role, sterilizers, instruments, programs, active: cycles.filter(c => c.status === "in_progress"), demo: true };
+    const { profile, business, role } = await demoState();
+    return { profile, business, role, demo: true };
   }
-  const auth = await identity();
-  if (!auth?.client) return null;
-  const db = auth.client;
-  const member = dataOrThrow(await db.from("business_members").select("business_id,role")
-    .eq("user_id", auth.profile.id).order("created_at").order("id").limit(1).maybeSingle());
-  if (!member) return null;
-  const id = member.business_id;
-  const [businessRow, devices, instruments, active] = await Promise.all([
-    db.from("businesses").select("*").eq("id", id).single(),
-    db.from("sterilizers").select("*").eq("business_id", id).order("created_at"),
-    db.from("instrument_types").select("*").eq("business_id", id).order("sort_order").order("name"),
-    db.from("sterilization_cycles").select(cycleSelect).eq("business_id", id).eq("status", "in_progress").order("started_at"),
-  ]);
-  const row = dataOrThrow(businessRow);
-  if (!row) return null;
+  const auth = await session();
+  if (!auth) return null;
+  const member = dataOrThrow(await auth.client.from("business_members").select("role,businesses(*),profiles(*)")
+    .eq("user_id", auth.userId).order("created_at").order("id").limit(1).maybeSingle());
+  const row = member?.businesses;
+  const profile = member?.profiles;
+  if (!member || !row || !profile) return null;
   const business: Business = { ...row, preferences: preferencesSchema.safeParse(row.preferences).data ?? defaultPreferences };
-  const sterilizers = dataOrThrow(devices) ?? [];
-  const programs = sterilizers.length ? dataOrThrow(await db.from("sterilization_programs").select("*").in("sterilizer_id", sterilizers.map(d => d.id)).order("name")) : [];
-  return { profile: auth.profile, business, role: member.role, sterilizers, instruments: dataOrThrow(instruments) ?? [],
-    programs: programs ?? [], active: (dataOrThrow(active) ?? []) as unknown as Cycle[], demo: false };
+  return { profile: { ...profile, preferred_language: locale(profile.preferred_language) }, business, role: member.role, demo: false };
 });
 
-export async function requireWorkspace() {
-  const auth = await identity();
-  if (!auth) redirect("/login");
-  const data = await workspace();
-  if (!data) redirect("/onboarding");
-  return data;
+export async function requireWorkspaceContext() {
+  const context = await workspaceContext();
+  if (!context) redirect(await identity() ? "/onboarding" : "/login");
+  return context;
 }
 
-export async function history(ws: Workspace, filters: Filters, limit: number, offset: number): Promise<{ cycles: Cycle[]; total: number }> {
-  const db = (await identity())?.client;
+export const workspaceDevices = cache(async (businessId: string) => {
+  const db = (await session())?.client;
+  return db ? dataOrThrow(await db.from("sterilizers").select("*").eq("business_id", businessId).order("created_at")) ?? [] :
+    (await demoState()).sterilizers;
+});
+
+export const workspaceInstruments = cache(async (businessId: string) => {
+  const db = (await session())?.client;
+  return db ? dataOrThrow(await db.from("instrument_types").select("*").eq("business_id", businessId).order("sort_order").order("name")) ?? [] :
+    (await demoState()).instruments;
+});
+
+export const workspaceRunningCycles = cache(async (businessId: string): Promise<RunningCycle[]> => {
+  const db = (await session())?.client;
+  if (db) return dataOrThrow(await db.from("sterilization_cycles")
+    .select(runningCycleSelect)
+    .eq("business_id", businessId).eq("status", "in_progress").order("started_at")) ?? [];
+  return (await demoState()).cycles.filter(c => c.status === "in_progress")
+    .map(runningCycleSummary)
+    .sort((a, b) => a.started_at.localeCompare(b.started_at));
+});
+
+async function workspacePrograms(businessId: string) {
+  const db = (await session())?.client;
+  if (!db) return (await demoState()).programs;
+  return dataOrThrow(await db.from("sterilization_programs").select("*,sterilizers!inner()")
+    .eq("sterilizers.business_id", businessId).order("name")) ?? [];
+}
+
+export async function nextCycleNumbers(businessId: string) {
+  const db = (await session())?.client;
   if (!db) {
-    const rows = demoHistory((await readDemo()).cycles, filters);
+    const next: Record<string, number> = {};
+    for (const device of (await demoState()).sterilizers) if (device.is_active) next[device.id] = 1;
+    for (const cycle of (await demoState()).cycles) {
+      if (cycle.sterilizer_id in next) next[cycle.sterilizer_id] = Math.max(next[cycle.sterilizer_id], cycle.cycle_number + 1);
+    }
+    return next;
+  }
+  const rows = dataOrThrow(await db.from("sterilizers").select("id,sterilization_cycles(cycle_number)")
+    .eq("business_id", businessId).eq("is_active", true)
+    .order("cycle_number", { referencedTable: "sterilization_cycles", ascending: false })
+    .limit(1, { referencedTable: "sterilization_cycles" })) ?? [];
+  return Object.fromEntries(rows.map(row => [row.id, (row.sterilization_cycles[0]?.cycle_number ?? 0) + 1]));
+}
+
+export async function workspaceCatalog(context: WorkspaceContext) {
+  const id = context.business.id;
+  const [sterilizers, instruments, programs] = await Promise.all([
+    workspaceDevices(id), workspaceInstruments(id), workspacePrograms(id),
+  ]);
+  return { sterilizers, instruments, programs };
+}
+
+export async function history(ws: WorkspaceContext, filters: Filters, limit: number, offset: number): Promise<{ cycles: Cycle[]; total: number }> {
+  const db = (await session())?.client;
+  if (!db) {
+    const rows = demoHistory((await demoState()).cycles, filters);
     return { cycles: rows.slice(offset, offset + limit), total: rows.length };
   }
   return dataOrThrow(await db.rpc("cycle_history", {
@@ -75,41 +123,39 @@ export async function history(ws: Workspace, filters: Filters, limit: number, of
   })) as unknown as { cycles: Cycle[]; total: number };
 }
 
-export async function dashboard(ws: Workspace) {
+export async function dashboardCounts(ws: WorkspaceContext) {
   const zone = ws.business.timezone;
   const day = dateKey(new Date(), zone);
   const from = dateBoundary(day, zone);
   const to = dateBoundary(day, zone, true);
-  const db = (await identity())?.client;
-  const counts = db ? db.rpc("dashboard_counts", { b: ws.business.id, from_time: from, to_time: to }).then(data => dataOrThrow(data) as unknown as Counts) :
-    readDemo().then(state => countCycles(demoHistory(state.cycles, { from, to })));
-  const [recent, stats] = await Promise.all([history(ws, {}, 3, 0), counts]);
-  return { cycles: recent.cycles, stats };
+  const db = (await session())?.client;
+  return db ? dataOrThrow(await db.rpc("dashboard_counts", { b: ws.business.id, from_time: from, to_time: to })) as unknown as Counts :
+    countCycles(demoHistory((await demoState()).cycles, { from, to }));
 }
 
-export async function operators(ws: Workspace) {
-  const db = (await identity())?.client;
+export async function operators(ws: WorkspaceContext) {
+  const db = (await session())?.client;
   return db ? (dataOrThrow(await db.rpc("cycle_operators", { b: ws.business.id })) ?? []) :
-    [...new Set((await readDemo()).cycles.map(c => c.operator_name_snapshot))].sort();
+    [...new Set((await demoState()).cycles.map(c => c.operator_name_snapshot))].sort();
 }
 
-export async function cycleById(ws: Workspace, id: string) {
+export async function cycleById(ws: WorkspaceContext, id: string) {
   if (!uuidPattern.test(id)) return null;
-  const db = (await identity())?.client;
-  if (!db) return (await readDemo()).cycles.find(c => c.id === id) ?? null;
+  const db = (await session())?.client;
+  if (!db) return (await demoState()).cycles.find(c => c.id === id) ?? null;
   return dataOrThrow(await db.from("sterilization_cycles").select(cycleSelect).eq("business_id", ws.business.id).eq("id", id).maybeSingle()) as unknown as Cycle | null;
 }
 
 export async function corrections(c: Cycle) {
-  const db = (await identity())?.client;
-  if (!db) return (await readDemo()).audit.filter(row => row.cycle_id === c.id && row.action === "correction");
+  const db = (await session())?.client;
+  if (!db) return (await demoState()).audit.filter(row => row.cycle_id === c.id && row.action === "correction");
   return (dataOrThrow(await db.from("cycle_audit_logs").select("*").eq("cycle_id", c.id).eq("action", "correction").order("created_at").order("id")) ?? []) as unknown as Correction[];
 }
 
 export async function signatureUrl(c: Cycle) {
   if (!c.signature_path) return null;
-  const db = (await identity())?.client;
-  if (!db) return (await readDemo()).signatures[c.id] ?? null;
+  const db = (await session())?.client;
+  if (!db) return (await demoState()).signatures[c.id] ?? null;
   const { data } = await db.storage.from("signatures").createSignedUrl(c.signature_path, 120);
   return data?.signedUrl ?? null;
 }

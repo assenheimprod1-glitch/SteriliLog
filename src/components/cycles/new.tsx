@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, use, useEffect, useRef, useState, type FormEvent } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CalendarClock, CirclePlus, Cpu, Minus, Plus, RotateCcw, Scissors, SlidersHorizontal } from "lucide-react";
@@ -10,20 +10,35 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { BackLink, DirectionArrow, Feedback, Field, PageTitle } from "@/components/shared";
-import { useOnline } from "@/components/shell";
+import { CycleLoading } from "@/components/loading";
+import { useOnline, useUpdateRunningCycle } from "@/components/shell";
 import { formatDate, selectedSterilizer, type Cycle, type Language, type Workspace } from "@/lib/domain";
 import { translate } from "@/lib/i18n";
 import { startSchema, type StartInput } from "@/lib/validation";
-import { errorCode, readLocal, removeLocal, send, writeLocal } from "@/lib/client";
+import { clockKey, errorCode, readLocal, removeLocal, startCycle, writeLocal, type OfflineClock } from "@/lib/client";
+
+function RepeatLast({ last, label, copy }: { last: Promise<Cycle | null>; label: string; copy: (cycle: Cycle) => void }) {
+  const cycle = use(last);
+  return cycle && <Button variant="outline" onClick={() => copy(cycle)}><RotateCcw size={16} />{label}</Button>;
+}
+
+function NextNumber({ numbers, device }: { numbers: Promise<Record<string, number>>; device: string }) {
+  const number = use(numbers)[device];
+  return number ? <bdi>#{number}</bdi> : null;
+}
 
 export function NewCycle({ ws, language, last, repeat, now, nextNumbers }: {
-  ws: Workspace; language: Language; last: Cycle | null; repeat: Cycle | null; now: string; nextNumbers: Record<string, number>;
+  ws: Workspace; language: Language; last: Promise<Cycle | null>; repeat: Cycle | null; now: string; nextNumbers: Promise<Record<string, number>>;
 }) {
   const t = translate(language);
   const router = useRouter();
   const online = useOnline();
+  const updateRunning = useUpdateRunningCycle();
   const device = selectedSterilizer(ws);
   const [problem, setProblem] = useState("");
+  const [starting, setStarting] = useState(false);
+  const submitting = useRef(false);
+  const mounted = useRef(false);
   const key = "sterililog:" + ws.profile.id + ":start";
   const defaultFor = (id: string) => ws.programs.find(p => p.sterilizer_id === id && p.is_active && p.is_default);
   const initialProgram = defaultFor(device?.id ?? "");
@@ -44,6 +59,11 @@ export function NewCycle({ ws, language, last, repeat, now, nextNumbers }: {
   const programs = ws.programs.filter(p => p.sterilizer_id === id && p.is_active);
   const program = programs.find(p => p.id === programId);
   const methods = [...new Set([...ws.business.preferences.methods, selected?.default_method ?? "steam", ...programs.map(p => p.method)])];
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   function copy(c: Cycle) {
     const compatible = ws.sterilizers.some(s => s.id === c.sterilizer_id && s.is_active);
@@ -82,21 +102,37 @@ export function NewCycle({ ws, language, last, repeat, now, nextNumbers }: {
       { shouldValidate: formState.isSubmitted });
   };
 
-  const submit = handleSubmit(async p => {
+  const submit = (event: FormEvent<HTMLFormElement>) => handleSubmit(async p => {
+    if (submitting.current) return;
     setProblem("");
     if (!online) { setProblem("onlineRequired"); return; }
+    submitting.current = true;
+    setStarting(true);
     try {
-      const cycle = await send({ action: "start", payload: p });
-      removeLocal(key);
-      router.replace("/cycles/" + cycle + "/active");
-      router.refresh();
-    } catch (error) { setProblem(errorCode(error)); }
-  }, () => setProblem("required"));
+      const { id, running } = await startCycle(p, ws.profile.id);
+      if (readLocal<StartInput>(key)?.request_id === p.request_id) removeLocal(key);
+      if (!mounted.current) return;
+      if (running) {
+        // Keep the confirmed timer available even before the next page has loaded.
+        writeLocal(clockKey(ws.profile.id), { id, number: running.cycle_number, started: running.started_at } satisfies OfflineClock);
+        updateRunning(id, running);
+      }
+      router.replace("/cycles/" + id + "/active");
+    } catch (error) {
+      submitting.current = false;
+      if (mounted.current) {
+        setStarting(false);
+        setProblem(errorCode(error));
+      }
+    }
+  }, () => setProblem("required"))(event);
+
+  if (starting) return <CycleLoading language={language} device={selected?.name} starting />;
 
   return <div className="workflow">
     <BackLink href="/dashboard" language={language} />
     <PageTitle icon={<CirclePlus size={23} />} title={t("newCycle")} description={t("chooseInstruments")}>
-      {last && <Button variant="outline" onClick={() => copy(last)}><RotateCcw size={16} />{t("repeatLast")}</Button>}
+      <Suspense><RepeatLast last={last} label={t("repeatLast")} copy={copy} /></Suspense>
     </PageTitle>
     <form className="form-stack" onSubmit={submit}>
       <Card className="form-card">
@@ -109,7 +145,7 @@ export function NewCycle({ ws, language, last, repeat, now, nextNumbers }: {
             setValue("method", preset?.method ?? ws.sterilizers.find(s => s.id === newId)?.default_method ?? "steam");
             setValue("program_id", preset?.id ?? null);
           }}><option value="" disabled>{t("device")}</option>{ws.sterilizers.filter(s => s.is_active).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
-          <div className="context-block"><CalendarClock size={19} /><div><strong>{t("cycle")} {nextNumbers[id] ? <bdi>#{nextNumbers[id]}</bdi> : ""}</strong>
+          <div className="context-block"><CalendarClock size={19} /><div><strong>{t("cycle")} <Suspense><NextNumber numbers={nextNumbers} device={id} /></Suspense></strong>
             <p>{formatDate(now, language, ws.business.timezone, { dateStyle: "medium", timeStyle: "short" })}</p></div></div>
         </div>
         {selected && <div className="inline-meta"><span>{t("model")} <bdi>{selected.model}</bdi></span><span>{t("serial")} <bdi>{selected.serial_number}</bdi></span>

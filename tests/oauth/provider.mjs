@@ -61,7 +61,11 @@ createServer(async (req, res) => {
     if (path === "/auth/v1/user") return json(res, user);
     if (path === "/auth/v1/logout") { accessToken = null; res.writeHead(204); return res.end(); }
     if (path === "/rest/v1/profiles") return json(res, profile);
-    if (path === "/rest/v1/business_members") return json(res, business ? [{ id: id, business_id: business.id, role: "owner" }] : []);
+    if (path === "/rest/v1/business_members") {
+      const embed = url.searchParams.get("select")?.includes("businesses(");
+      return json(res, business ? [{ id, business_id: business.id, role: "owner",
+        ...(embed && { businesses: business, profiles: profile }) }] : []);
+    }
     if (path === "/rest/v1/businesses") return json(res, business);
     if (path === "/rest/v1/sterilizers") return json(res, sterilizer ? [sterilizer] : []);
     if (path === "/rest/v1/instrument_types") return json(res, instruments);

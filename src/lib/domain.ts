@@ -43,12 +43,18 @@ export interface Correction {
   previous_values: Record<string, string | number | null>; new_values: Record<string, string | number | null>;
   reason: string; created_at: string;
 }
-export interface Workspace {
-  profile: Profile; business: Business; role: Role; sterilizers: Sterilizer[]; instruments: InstrumentType[];
-  programs: Program[]; active: Cycle[]; demo: boolean;
+export type RunningCycle = Pick<Cycle, "id" | "sterilizer_id" | "cycle_number" | "started_at" | "sterilizer_name_snapshot">;
+export function runningCycleSummary({ id, sterilizer_id, cycle_number, started_at, sterilizer_name_snapshot }: RunningCycle): RunningCycle {
+  return { id, sterilizer_id, cycle_number, started_at, sterilizer_name_snapshot };
+}
+export interface WorkspaceContext {
+  profile: Profile; business: Business; role: Role; demo: boolean;
+}
+export interface Workspace extends WorkspaceContext {
+  sterilizers: Sterilizer[]; instruments: InstrumentType[]; programs: Program[]; active: RunningCycle[];
 }
 export const canOperate = (role: Role) => role !== "viewer";
-export const selectedSterilizer = ({ business, sterilizers }: Workspace) =>
+export const selectedSterilizer = ({ business, sterilizers }: Pick<Workspace, "business" | "sterilizers">) =>
   sterilizers.find(row => row.is_active && row.id === business.default_sterilizer_id) ?? sterilizers.find(row => row.is_active);
 
 export function elapsedSeconds(start: string, end = Date.now()) {

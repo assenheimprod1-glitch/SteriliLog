@@ -41,7 +41,7 @@ export function Onboarding({ profile, initial }: { profile: Profile; initial: La
       sterilizer: device, program, instruments: custom.trim() ? [...new Set([...instruments, custom.trim()])] : instruments, timezone: defaultTimezone });
     if (!parsed.success) { setProblem("required"); return; }
     setBusy(true);
-    try { await send({ action: "onboard", payload: parsed.data }); router.replace("/dashboard"); router.refresh(); }
+    try { await send({ action: "onboard", payload: parsed.data }); router.replace("/dashboard"); }
     catch (error) { setProblem(errorCode(error)); }
     finally { setBusy(false); }
   }

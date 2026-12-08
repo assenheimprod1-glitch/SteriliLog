@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { cycleById, history, identity, workspace } from "@/lib/data/read";
+import { cycleById, history, workspaceContext, workspaceDevices } from "@/lib/data/read";
 import { readDemo } from "@/lib/data/demo";
 import { noStore } from "@/lib/supabase/config";
 import { dateBoundary, dateKey, dates, type Cycle } from "@/lib/domain";
@@ -8,20 +8,20 @@ import { translate } from "@/lib/i18n";
 import { dateSchema } from "@/lib/validation";
 import { uuidPattern } from "@/lib/data/shared";
 import { csv } from "@/lib/pdf/csv";
-import { makeReport } from "@/lib/pdf/report";
+import { serverSupabase } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
-async function signatures(cycles: Cycle[]) {
+async function signatures(cycles: Cycle[], demo: boolean) {
   const rendered = new Map<string, string>();
-  const auth = await identity();
-  const db = auth?.client;
-  if (!db) {
+  if (demo) {
     const state = await readDemo();
     for (const cycle of cycles) if (state.signatures[cycle.id]) rendered.set(cycle.id, state.signatures[cycle.id]);
     return rendered;
   }
   const rows = cycles.filter(c => c.signature_path);
+  if (!rows.length) return rendered;
+  const db = await serverSupabase();
   for (let i = 0; i < rows.length; i += 10) {
     await Promise.all(rows.slice(i, i + 10).map(async cycle => {
       if (!cycle.signature_path) return;
@@ -35,7 +35,7 @@ async function signatures(cycles: Cycle[]) {
 
 export async function GET(request: NextRequest) {
   try {
-    const ws = await workspace();
+    const ws = await workspaceContext();
     if (!ws) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: noStore });
     const query = request.nextUrl.searchParams;
     const pref = query.get("language");
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
     const id = query.get("id");
     const zone = ws.business.timezone;
     const s = query.get("sterilizer");
-    const device = ws.sterilizers.find(row => row.id === s);
+    const device = s ? (await workspaceDevices(ws.business.id)).find(row => row.id === s) : undefined;
     const now = new Date();
     let period = dates(zone, query.get("period") ?? "today", now);
     let cycles: Cycle[];
@@ -73,8 +73,9 @@ export async function GET(request: NextRequest) {
     const filename = "SteriliLog-" + (id ? "cycle-" + cycles[0].cycle_number : period.from + "-" + period.to) + "." + format;
     const headers = { ...noStore, "Content-Disposition": 'attachment; filename="' + filename + '"' };
     if (format === "csv") return new Response(csv(ws.business, cycles, language), { headers: { ...headers, "Content-Type": "text/csv; charset=utf-8" } });
+    const [{ makeReport }, signatureImages] = await Promise.all([import("@/lib/pdf/report"), signatures(cycles, ws.demo)]);
     const pdf = await makeReport({ business: ws.business, cycles, ...period, language, created: now.toISOString(),
-      signatures: await signatures(cycles), deviceLabel: device ? [device.name, device.model, device.serial_number].join(" · ") : undefined });
+      signatures: signatureImages, deviceLabel: device ? [device.name, device.model, device.serial_number].join(" · ") : undefined });
     return new Response(pdf, { headers: { ...headers, "Content-Type": "application/pdf" } });
   } catch (error) {
     console.error(error);

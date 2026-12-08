@@ -1,4 +1,6 @@
 import Link from "next/link";
+import Form from "next/form";
+import type { ReactNode } from "react";
 import { CalendarDays, History as HistoryIcon, Filter, Search, FileBarChart2 } from "lucide-react";
 import { formatDate, type Cycle, type Language, type Workspace } from "@/lib/domain";
 import { translate } from "@/lib/i18n";
@@ -36,22 +38,16 @@ export function CycleList({ cycles, language, zone, compact }: { cycles: Cycle[]
   </div>;
 }
 
-export function HistoryPage({ ws, language, cycles, query, operatorList, page, pages }: {
-  ws: Workspace; language: Language; cycles: Cycle[]; query: Query; operatorList: string[]; page: number; pages: number;
+export function HistoryPage({ ws, language, query, operatorList, children }: {
+  ws: Pick<Workspace, "sterilizers" | "instruments">; language: Language; query: Query; operatorList: string[]; children: ReactNode;
 }) {
   const t = translate(language);
-  const href = (index: number) => {
-    const params = new URLSearchParams();
-    for (const [key, val] of Object.entries(query)) if (typeof val === "string" && key !== "page") params.set(key, val);
-    params.set("page", String(index));
-    return "/history?" + params.toString();
-  };
   return <>
     <PageTitle icon={<HistoryIcon size={24} />} title={t("history")} description={t("historyHint")}>
       <Button asChild variant="outline"><Link href="/reports"><FileBarChart2 size={18} />{t("reports")}</Link></Button>
     </PageTitle>
     <Card className="form-card">
-      <form action="/history" method="get" className="form-stack">
+      <Form action="/history" key={JSON.stringify(query)} className="form-stack">
         <div className="history-search"><label className="search-box"><Search size={19} /><Input name="q" aria-label={t("search")} placeholder={t("search")} defaultValue={value(query, "q")} /></label>
           <Button type="submit"><Filter size={17} />{t("apply")}</Button></div>
         <details open={Boolean(value(query, "period") || value(query, "sterilizer") || value(query, "instrument") || value(query, "status") || value(query, "operator") || value(query, "result"))}>
@@ -74,9 +70,24 @@ export function HistoryPage({ ws, language, cycles, query, operatorList, page, p
           </div>
           <div className="form-actions"><Button asChild variant="ghost"><Link href="/history">{t("reset")}</Link></Button></div>
         </details>
-      </form>
+      </Form>
     </Card>
-    <CycleList cycles={cycles} language={language} zone={ws.business.timezone} />
+    {children}
+  </>;
+}
+
+export function HistoryResults({ cycles, language, zone, query, page, pages }: {
+  cycles: Cycle[]; language: Language; zone: string; query: Query; page: number; pages: number;
+}) {
+  const t = translate(language);
+  const href = (index: number) => {
+    const params = new URLSearchParams();
+    for (const [key, val] of Object.entries(query)) if (typeof val === "string" && key !== "page") params.set(key, val);
+    params.set("page", String(index));
+    return "/history?" + params.toString();
+  };
+  return <>
+    <CycleList cycles={cycles} language={language} zone={zone} />
     {pages > 1 && <nav className="pagination"><CalendarDays size={16} /><span>{t("pageCount", { page, pages })}</span>
       {page > 1 && <Button asChild size="sm" variant="outline"><Link href={href(page - 1)}>{t("previous")}</Link></Button>}
       {page < pages && <Button asChild size="sm" variant="outline"><Link href={href(page + 1)}>{t("next")}</Link></Button>}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
+import { Suspense } from "react";
 import { ArrowDownToLine, Building2, CalendarDays, CircleCheck, CircleX, ClipboardList, Clock3, History, Plus, Timer, Layers3, Cpu } from "lucide-react";
 import { formatDate, selectedSterilizer, canOperate, type Language, type Workspace, type Cycle } from "@/lib/domain";
 import type { Counts } from "@/lib/data/shared";
@@ -8,13 +9,11 @@ import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { DirectionArrow } from "./shared";
 import { CycleList } from "./history";
+import { ContentLoading } from "./loading";
 
-export function Dashboard({ ws, cycles, stats, language, now }: { ws: Workspace; cycles: Cycle[]; stats: Counts; language: Language; now: string }) {
+async function DashboardSummary({ summary, language }: { summary: Promise<Counts>; language: Language }) {
+  const stats = await summary;
   const t = translate(language);
-  const device = selectedSterilizer(ws);
-  const active = ws.active.find(c => c.sterilizer_id === device?.id) ?? ws.active[0];
-  const zone = ws.business.timezone;
-  const link = active ? "/cycles/" + active.id + "/active" : "/cycles/new";
   const cards = [
     { key: "total", label: "total", icon: Layers3, tone: "teal" },
     { key: "completed", label: "completed", icon: ClipboardList, tone: "blue" },
@@ -22,6 +21,29 @@ export function Dashboard({ ws, cycles, stats, language, now }: { ws: Workspace;
     { key: "fail", label: "fail", icon: CircleX, tone: "red" },
     { key: "pending", label: "pending", icon: Clock3, tone: "amber" },
   ] as const;
+  return <div className="stats">{cards.map(({ key, label, icon: Icon, tone }) =>
+    <Card className={"stat stat-" + key} key={key}>
+      <div className="stat-header">
+        <span className={"stat-icon tone-" + tone}><Icon size={18} strokeWidth={1.85} aria-hidden="true" /></span>
+        <h3>{t(label)}</h3>
+      </div>
+      <strong>{stats[key]}</strong>
+    </Card>)}</div>;
+}
+
+async function DashboardRecent({ recent, language, zone }: { recent: Promise<{ cycles: Cycle[] }>; language: Language; zone: string }) {
+  return <CycleList cycles={(await recent).cycles} language={language} zone={zone} compact />;
+}
+
+export function Dashboard({ ws, summary, recent, language, now }: {
+  ws: Pick<Workspace, "profile" | "business" | "role" | "sterilizers" | "active">;
+  summary: Promise<Counts>; recent: Promise<{ cycles: Cycle[] }>; language: Language; now: string;
+}) {
+  const t = translate(language);
+  const device = selectedSterilizer(ws);
+  const active = ws.active.find(c => c.sterilizer_id === device?.id) ?? ws.active[0];
+  const zone = ws.business.timezone;
+  const link = active ? "/cycles/" + active.id + "/active" : "/cycles/new";
   return <div className="dashboard">
     <div className="dashboard-heading">
       <div>
@@ -58,19 +80,12 @@ export function Dashboard({ ws, cycles, stats, language, now }: { ws: Workspace;
     </div>
     <section className="dashboard-section" aria-labelledby="daily-summary">
       <div className="section-head"><h2 id="daily-summary">{t("summary")}</h2><span><CalendarDays size={15} />{t("today")}</span></div>
-      <div className="stats">{cards.map(({ key, label, icon: Icon, tone }) =>
-        <Card className={"stat stat-" + key} key={key}>
-          <div className="stat-header">
-            <span className={"stat-icon tone-" + tone}><Icon size={18} strokeWidth={1.85} aria-hidden="true" /></span>
-            <h3>{t(label)}</h3>
-          </div>
-          <strong>{stats[key]}</strong>
-        </Card>)}</div>
+      <Suspense fallback={<ContentLoading language={language} />}><DashboardSummary summary={summary} language={language} /></Suspense>
     </section>
     <section className="dashboard-section" aria-labelledby="recent-activity">
       <div className="section-head"><h2 id="recent-activity"><History size={21} />{t("recent")}</h2>
         <Link className="text-link" href="/history">{t("viewHistory")}<DirectionArrow language={language} /></Link></div>
-      <CycleList cycles={cycles} language={language} zone={zone} compact />
+      <Suspense fallback={<ContentLoading language={language} />}><DashboardRecent recent={recent} language={language} zone={zone} /></Suspense>
     </section>
     <Link href="/reports" className="dashboard-reports text-link"><ArrowDownToLine size={17} />{t("reports")}<DirectionArrow language={language} /></Link>
   </div>;

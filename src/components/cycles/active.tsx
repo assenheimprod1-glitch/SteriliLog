@@ -7,17 +7,33 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { BackLink, Feedback, Field, PageTitle, StatusBadge } from "@/components/shared";
-import { canOperate, clock, elapsedSeconds, formatDate, type Cycle, type Language, type Workspace } from "@/lib/domain";
+import { canOperate, clock, elapsedSeconds, formatDate, runningCycleSummary, type Cycle, type Language, type WorkspaceContext } from "@/lib/domain";
 import { translate } from "@/lib/i18n";
 import { enqueue, errorCode, pending, retryable, send } from "@/lib/client";
 import { Results } from "./results";
-import { useOnline, useQueue } from "@/components/shell";
+import { useOnline, useQueue, useUpdateRunningCycle } from "@/components/shell";
 
-export function ActiveCycle({ ws, cycle, language, now }: { ws: Workspace; cycle: Cycle; language: Language; now: string }) {
+function CycleTimer({ started, now }: { started: string; now: string }) {
+  const [time, setTime] = useState(Date.parse(now));
+  useEffect(() => {
+    const tick = () => setTime(Date.now());
+    const firstTick = window.setTimeout(tick, 0);
+    const interval = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearTimeout(firstTick);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+  return <strong role="timer" dir="ltr">{clock(elapsedSeconds(started, time))}</strong>;
+}
+
+export function ActiveCycle({ ws, cycle, language, now }: { ws: WorkspaceContext; cycle: Cycle; language: Language; now: string }) {
   const t = translate(language);
   const router = useRouter();
   const online = useOnline();
-  const [time, setTime] = useState(Date.parse(now));
+  const updateRunning = useUpdateRunningCycle();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
@@ -26,11 +42,8 @@ export function ActiveCycle({ ws, cycle, language, now }: { ws: Workspace; cycle
   const queuedStop = queue.find(row => !row.error && row.command.id === cycle.id && row.command.action === "stop");
   const stopped = (queuedStop?.command.payload as { observed_end?: string } | undefined)?.observed_end;
   useEffect(() => {
-    const tick = () => setTime(Date.now());
-    const interval = window.setInterval(tick, 350);
-    document.addEventListener("visibilitychange", tick);
-    return () => { window.clearInterval(interval); document.removeEventListener("visibilitychange", tick); };
-  }, []);
+    updateRunning(cycle.id, runningCycleSummary(cycle));
+  }, [cycle, updateRunning]);
 
   async function finish() {
     if (busy) return;
@@ -43,9 +56,9 @@ export function ActiveCycle({ ws, cycle, language, now }: { ws: Workspace; cycle
     try {
       if (!online) queue();
       else {
-        await send({ action: "stop", id: cycle.id, payload: {} });
+        await send({ action: "stop", id: cycle.id, payload: {} }, ws.profile.id);
+        updateRunning(cycle.id, null);
         router.replace("/cycles/" + cycle.id + "/finish");
-        router.refresh();
       }
     } catch (error) {
       if (retryable(error)) queue();
@@ -59,9 +72,9 @@ export function ActiveCycle({ ws, cycle, language, now }: { ws: Workspace; cycle
     setBusy(true);
     setProblem("");
     try {
-      await send({ action: "cancel", id: cycle.id, payload: { reason } });
+      await send({ action: "cancel", id: cycle.id, payload: { reason } }, ws.profile.id);
+      updateRunning(cycle.id, null);
       router.replace("/cycles/" + cycle.id);
-      router.refresh();
     } catch (error) { setProblem(errorCode(error)); }
     finally { setBusy(false); }
   }
@@ -75,7 +88,7 @@ export function ActiveCycle({ ws, cycle, language, now }: { ws: Workspace; cycle
       <div className="timer-dial">
         <div className="timer-face">
           <Clock3 size={24} aria-hidden="true" />
-          <strong role="timer" dir="ltr">{clock(elapsedSeconds(cycle.started_at, time))}</strong>
+          <CycleTimer started={cycle.started_at} now={now} />
           <span>{t("elapsed")}</span>
         </div>
       </div>

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { BackLink, Feedback, Field, PageTitle } from "@/components/shared";
-import { formatDate, clock, faultOptions, type Cycle, type Language, type Workspace } from "@/lib/domain";
+import { formatDate, clock, faultOptions, type Cycle, type Language, type WorkspaceContext } from "@/lib/domain";
 import { translate } from "@/lib/i18n";
 import { correctionSchema, finishSchema, type FinishInput } from "@/lib/validation";
 import { enqueue, errorCode, pending, readLocal, removeLocal, retryable, send, storeQueue, writeLocal, type Command } from "@/lib/client";
@@ -19,7 +19,7 @@ import { Signature } from "./signature";
 type Form = FinishInput & { reason: string };
 
 export function Results({ ws, cycle, language, correction = false }: {
-  ws: Workspace; cycle: Cycle; language: Language; correction?: boolean;
+  ws: WorkspaceContext; cycle: Cycle; language: Language; correction?: boolean;
 }) {
   const t = translate(language);
   const router = useRouter();
@@ -70,7 +70,6 @@ export function Results({ ws, cycle, language, correction = false }: {
     if (wasQueued.current && !entry) {
       removeLocal(key);
       router.replace("/cycles/" + cycle.id + "?saved=1");
-      router.refresh();
     }
   }, [cycle.id, entry, key, queued, router]);
 
@@ -85,12 +84,11 @@ export function Results({ ws, cycle, language, correction = false }: {
       return;
     }
     try {
-      await send(command);
+      await send(command, actor);
       const list = pending(actor);
       if (list.some(row => row.command.id === cycle.id && row.command.action === command.action)) storeQueue(actor, list.filter(row => row.command.id !== cycle.id || row.command.action !== command.action));
       removeLocal(key);
       router.replace("/cycles/" + cycle.id + (correction ? "" : "?saved=1"));
-      router.refresh();
     } catch (error) {
       if (!correction && retryable(error)) queue();
       else setProblem(errorCode(error));

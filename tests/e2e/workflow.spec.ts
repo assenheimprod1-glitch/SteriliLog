@@ -69,11 +69,21 @@ test("start, refresh, verify failed result, sign, correct, filter and export", a
   await page.getByRole("button", { name: "שמירה", exact: true }).click();
   await expect(page.getByRole("heading", { name: "היסטוריית תיקונים" })).toBeVisible();
   await expect(page.getByText("לא נבדק", { exact: true }).first()).toBeVisible();
-  await page.goto("/history?period=today&result=not_checked&q=29");
+  await page.goto("/history");
+  const shell = page.locator(".app");
+  await shell.evaluate(node => node.setAttribute("data-filter-test", "same-document"));
+  await page.getByText("סינון", { exact: true }).click();
+  await page.locator('select[name="period"]').selectOption("today");
+  await page.locator('select[name="result"]').selectOption("not_checked");
+  await page.locator('input[name="q"]').fill("29");
+  await page.getByRole("button", { name: "החלה", exact: true }).click();
   await expect(page.getByRole("link", { name: "#29", exact: true })).toBeVisible();
+  await expect(shell).toHaveAttribute("data-filter-test", "same-document");
   const csv = await page.request.get("/api/reports?period=today&format=csv");
   expect(csv.ok()).toBe(true);
   expect(await csv.text()).toContain("Indicator did not change");
+  await page.getByRole("main").getByRole("link", { name: "דוחות", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "דוחות", exact: true })).toBeVisible();
 });
 
 test("validates PWA metadata and syncs a signed result after connection loss", async ({ page, context }, info) => {
@@ -112,6 +122,30 @@ test("validates PWA metadata and syncs a signed result after connection loss", a
   await page.goto(active);
   await expect(page).not.toHaveURL(/\/active$/);
   await expect(page.getByRole("img", { name: "חתימת מפעיל/ה" })).toBeVisible();
+});
+
+test("starting shows the cycle screen during a slow write and preserves the form on failure", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/cycles/new");
+  await page.getByRole("button", { name: "כלי מניקור", exact: true }).click();
+  await page.getByRole("spinbutton", { name: "כמות כלי מניקור" }).fill("4");
+
+  let release = () => {};
+  const slowWrite = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/mutate", async route => {
+    await slowWrite;
+    await route.fulfill({ status: 503, json: { error: "error" } });
+  }, { times: 1 });
+  await page.getByRole("button", { name: "התחלת מחזור", exact: true }).click();
+  await expect(page.getByText("המחזור מתחיל…")).toBeVisible();
+  await expect(page.getByRole("timer")).toHaveCount(0);
+  release();
+  await expect(page.getByRole("alert").filter({ hasText: "לא ניתן להשלים את הפעולה" })).toBeVisible();
+  await expect(page.getByRole("spinbutton", { name: "כמות כלי מניקור" })).toHaveValue("4");
+  await page.getByRole("button", { name: "התחלת מחזור", exact: true }).click();
+  await expect(page).toHaveURL(/\/cycles\/[\w-]+\/active$/);
+  await expect(page.getByRole("timer")).toBeVisible();
+  await expect(page.getByRole("link", { name: "בתהליך" })).toBeVisible();
 });
 
 test("login supports locale selection and rejects missing OAuth callback codes", async ({ page }) => {

@@ -3,7 +3,7 @@ import { serverSupabase } from "@/lib/supabase/server";
 import { configured, noStore } from "@/lib/supabase/config";
 
 function redirectOnCurrentOrigin(path: string) {
-  return new NextResponse(null, { status: 303, headers: { ...noStore, Location: path } });
+  return new NextResponse(null, { status: 307, headers: { ...noStore, Location: path } });
 }
 
 export async function GET(request: NextRequest) {

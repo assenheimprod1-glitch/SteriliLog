@@ -1,15 +1,26 @@
+import type { RunningCycle } from "@/lib/domain";
+import type { StartInput } from "@/lib/validation";
+
 export class RequestError extends Error {
   constructor(public code: string, public status: number) { super(code); }
 }
 
 export interface Command { action: string; id?: string; payload: unknown }
-export async function send(command: Command, actor?: string) {
+async function mutate(command: Command, actor?: string): Promise<{ id: string; running?: RunningCycle | null }> {
   const response = await fetch("/api/mutate", {
     method: "POST", headers: { "Content-Type": "application/json", ...(actor && { "X-SteriliLog-Actor": actor }) }, body: JSON.stringify(command),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data?.id) throw new RequestError(data?.error ?? "error", response.status);
-  return String(data.id);
+  return { id: String(data.id), running: data.running };
+}
+
+export async function send(command: Command, actor?: string) {
+  return (await mutate(command, actor)).id;
+}
+
+export function startCycle(input: StartInput, actor: string) {
+  return mutate({ action: "start", payload: input }, actor);
 }
 
 export function errorCode(error: unknown) {

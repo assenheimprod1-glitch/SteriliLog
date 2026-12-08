@@ -184,5 +184,6 @@
   "loadError": "Data is temporarily unavailable. Try reloading.",
   "notFound": "Record not found",
   "loading": "Loading…",
+  "startingCycle": "Starting cycle…",
   "done": "Done"
 }

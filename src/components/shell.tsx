@@ -1,14 +1,14 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { Activity, Building2, CirclePlus, FileBarChart2, House, History, Settings2, Wifi, WifiOff } from "lucide-react";
 import { Brand } from "./shared";
 import { cn } from "@/lib/utils";
 import { translate } from "@/lib/i18n";
 import { clockKey, changedLocal, pending, readLocal, removeLocal, writeLocal, storeQueue, RequestError, send, type OfflineClock } from "@/lib/client";
-import { canOperate, type Language, type Workspace } from "@/lib/domain";
+import { canOperate, type Language, type RunningCycle, type WorkspaceContext } from "@/lib/domain";
 
 const tabs = [
   { href: "/dashboard", title: "home", icon: House },
@@ -50,14 +50,34 @@ export function RegisterWorker() {
   return null;
 }
 
-export function Shell({ ws, language, children }: { ws: Workspace; language: Language; children: React.ReactNode }) {
+const RunningCycleContext = createContext<(id: string, cycle: RunningCycle | null) => void>(() => {});
+export const useUpdateRunningCycle = () => useContext(RunningCycleContext);
+
+function PendingNavigation() {
+  const { pending } = useLinkStatus();
+  return pending ? <span className="nav-pending" aria-hidden="true" /> : null;
+}
+
+export function Shell({ ws, active: serverActive, language, children }: {
+  ws: WorkspaceContext; active: RunningCycle[]; language: Language; children: React.ReactNode;
+}) {
   const path = usePathname();
   const router = useRouter();
   const actor = ws.profile.id;
   const t = translate(language);
   const online = useOnline();
   const queue = useQueue(actor);
-  const active = ws.active[0];
+  const [running, setRunning] = useState({ server: serverActive, cycles: serverActive });
+  if (running.server !== serverActive) setRunning({ server: serverActive, cycles: serverActive });
+  const updateRunning = useCallback((id: string, cycle: RunningCycle | null) => {
+    setRunning(state => {
+      const remaining = state.cycles.filter(item => item.id !== id);
+      if (cycle) remaining.push(cycle);
+      remaining.sort((a, b) => a.started_at.localeCompare(b.started_at));
+      return { ...state, cycles: remaining };
+    });
+  }, []);
+  const active = running.cycles[0];
   const runningId = active?.id;
   const runningNumber = active?.cycle_number;
   const runningFrom = active?.started_at;
@@ -101,7 +121,7 @@ export function Shell({ ws, language, children }: { ws: Workspace; language: Lan
     const current = path === tab.href || (tab.title === "newCycle" && /\/(active|finish)$/.test(path)) ||
       (tab.title === "history" && path.startsWith("/cycles/") && path !== "/cycles/new" && !/\/(active|finish)$/.test(path));
     return <Link className={cn("nav-link", current && "nav-current")} key={tab.href} href={tab.href} aria-current={current ? "page" : undefined}>
-      <tab.icon size={20} strokeWidth={1.9} /><span>{t(tab.title)}</span></Link>;
+      <tab.icon size={20} strokeWidth={1.9} /><span>{t(tab.title)}</span><PendingNavigation /></Link>;
   });
   const mark = ws.profile.full_name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("") || "S";
   const queued = JSON.parse(queue) as ReturnType<typeof pending>;
@@ -129,7 +149,7 @@ export function Shell({ ws, language, children }: { ws: Workspace; language: Lan
       <main className="content" id="content">
         {queued.length > 0 && <div className="queue-banner" role="status"><Activity size={17} />
           {queued.some(row => row.error) ? <Link href={"/cycles/" + queued.find(row => row.error)?.command.id}>{t("syncError")}</Link> : t("sync")}</div>}
-        {children}
+        <RunningCycleContext.Provider value={updateRunning}>{children}</RunningCycleContext.Provider>
       </main>
       <nav className="bottom-nav" aria-label={t("workspace")}>{navigation(true)}</nav>
     </div>

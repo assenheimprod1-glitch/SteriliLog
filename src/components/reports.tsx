@@ -44,7 +44,7 @@ export function ShareReport({ href, language }: { href: string; language: Langua
     {failed && <Feedback error>{t("error")}</Feedback>}</>;
 }
 
-export function Reports({ ws, language, now }: { ws: Workspace; language: Language; now: string }) {
+export function Reports({ ws, language, now }: { ws: Pick<Workspace, "business" | "sterilizers">; language: Language; now: string }) {
   const t = translate(language);
   const [period, setPeriod] = useState("today");
   const today = dates(ws.business.timezone, "today", new Date(now));
