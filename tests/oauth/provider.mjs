@@ -41,7 +41,8 @@ createServer(async (req, res) => {
       const redirect = url.searchParams.get("redirect_to");
       challenge = url.searchParams.get("code_challenge");
       const scopes = new Set(url.searchParams.get("scopes")?.split(" "));
-      if (url.searchParams.get("provider") !== "google" || redirect !== "http://127.0.0.1:3042/auth/callback" ||
+      if (url.searchParams.get("provider") !== "google" ||
+        (redirect !== "http://127.0.0.1:3042/auth/callback" && redirect !== "http://localhost:3042/auth/callback") ||
         !challenge || scopes.size !== 3 || ["openid", "email", "profile"].some(scope => !scopes.has(scope))) return json(res, { error: "Invalid OAuth parameters" }, 400);
       code = randomUUID();
       // Playwright exercises the real app callback and Supabase SDK's PKCE exchange.

@@ -2,14 +2,14 @@
   "id": "/",
   "name": "SteriliLog",
   "short_name": "SteriliLog",
-  "description": "יומן בקרת מחזורי עיקור",
+  "description": "יומן בקרה לעיקור",
   "lang": "he",
   "dir": "rtl",
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
   "background_color": "#F6F8F3",
-  "theme_color": "#17664F",
+  "theme_color": "#064B46",
   "categories": [
     "business",
     "productivity"

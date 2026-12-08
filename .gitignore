@@ -12,3 +12,5 @@ test-results-oauth/
 next-env.d.ts
 supabase/.temp/
 supabase/.branches/
+
+.vercel

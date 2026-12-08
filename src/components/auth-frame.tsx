@@ -11,7 +11,7 @@ export function AuthFrame({ children, language, onboarding = false }: {
   return <main className="auth-page" lang={language} dir={language === "he" ? "rtl" : "ltr"}>
     <div className={onboarding ? "auth-layout auth-onboarding" : "auth-layout"}>
       <section className="auth-card">
-        <Brand />
+        <Brand full />
         {children}
       </section>
       <div className="auth-art" aria-hidden="true">

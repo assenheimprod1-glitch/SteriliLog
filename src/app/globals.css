@@ -44,12 +44,19 @@ svg { flex: 0 0 auto; }
 .app { min-height: 100dvh; }
 .side { display: flex; flex-direction: column; gap: 24px; width: var(--side-width); position: fixed; inset-block: 0; inset-inline-start: 0; overflow-y: auto; background: var(--sidebar); color: #edf6ed; z-index: 5; padding: 24px 17px 17px; }
 .side-brand { display: block; margin-inline: 7px; }
-.brand { display: inline-flex; align-items: center; gap: 11px; font: 800 24px/1 Manrope, Arial, sans-serif; color: var(--foreground); letter-spacing: -.05em; white-space: nowrap; }
-.brand-icon { width: 41px; height: 41px; display: grid; place-items: center; border-radius: 13px; background: var(--primary); color: #fff; }
-.brand > span:last-child span { color: var(--primary); }
+.brand { display: inline-flex; align-items: center; gap: 11px; font: 800 24px/1 Manrope, Arial, sans-serif; color: #064b46; white-space: nowrap; }
+.brand-icon { flex: none; width: 42px; height: 42px; border-radius: 12px; }
+.brand-text { display: grid; }
+.brand-name { letter-spacing: -.05em; }
+.brand-name > span { color: #237c69; }
 .side .brand { color: #f5faf4; }
-.side .brand > span:last-child span { color: #b8dfc5; }
-.side .brand-icon { background: #d3efda; color: var(--sidebar); }
+.side .brand-name > span { color: #b8dfc5; }
+.side .brand-icon { box-shadow: 0 0 0 1px #ffffff26; }
+.brand-full { gap: .3em; font-size: clamp(27px, 3.6vw, 43px); }
+.brand-symbol { flex: none; width: 1.38em; height: auto; }
+.brand-full .brand-text { gap: 6px; }
+.brand-tagline { display: flex; align-items: center; gap: .55em; font: 600 max(11px, .32em)/1.2 Heebo, Arial, sans-serif; }
+.brand-tagline::before, .brand-tagline::after { content: ""; flex: 1; height: 2px; border-radius: 2px; background: #91b57f; }
 .side-workspace, .side-profile { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .side-workspace { padding: 10px; background: #ffffff0b; border: 1px solid #ffffff22; border-radius: 13px; margin-top: 4px; }
 .workspace-icon { display: grid; place-items: center; width: 35px; height: 35px; flex: 0 0 35px; border-radius: 9px; background: #ffffff11; color: #bfe2cd; }
@@ -345,7 +352,6 @@ details > :not(summary) { margin-top: 8px; }
   .mobile-brand { display: block; }
   .mobile-brand .brand { font-size: 20px; gap: 8px; }
   .mobile-brand .brand-icon { width: 35px; height: 35px; border-radius: 10px; }
-  .brand-icon svg { width: 21px; }
   .top-actions { gap: 6px; }
   .active-pill { width: 42px; justify-content: center; min-height: 42px; }
   .active-pill span { display: none; }

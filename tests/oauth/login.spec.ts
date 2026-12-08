@@ -26,3 +26,14 @@ test("Google PKCE callback, onboarding, protected routes and sign-out", async ({
   await page.goto("/history");
   await expect(page).toHaveURL(/\/login$/);
 });
+
+test("Google sign-in returns to the hostname the phone opened", async ({ page }) => {
+  const origin = "http://localhost:3042";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL("/login", origin).href);
+  await page.getByRole("button", { name: "English" }).click();
+  await page.getByRole("button", { name: "Sign in with Google" }).click();
+  await expect(page).toHaveURL(url => url.origin === origin && ["/dashboard", "/onboarding"].includes(url.pathname));
+  await page.reload();
+  await expect(page).toHaveURL(url => url.origin === origin && ["/dashboard", "/onboarding"].includes(url.pathname));
+});

@@ -1,6 +1,6 @@
-const cacheName = "sterililog-static-v2";
+const cacheName = "sterililog-static-v3";
 const shell = [
-  "/offline.html", "/offline.js", "/offline.css", "/manifest.webmanifest",
+  "/offline.html", "/offline.js", "/offline.css", "/manifest.webmanifest", "/favicon.ico",
   "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/icons/apple-touch-icon.png",
 ];
 self.addEventListener("install", event => {

@@ -1,43 +1,47 @@
-import { deflateSync, crc32 } from "node:zlib";
 import { mkdir, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 
-const target = new URL("../public/icons/", import.meta.url);
-await mkdir(target, { recursive: true });
-const shield = [[50,19],[59,25],[70,29],[77,31],[77,49],[72,62],[63,72],[50,80],[37,72],[28,62],[23,49],[23,31],[30,29],[41,25],[50,19]];
-const check = [[38,50],[47,59],[63,41]];
-function distance(x, y, points) {
-  return Math.min(...points.slice(1).map(([bx, by], i) => {
-    const [ax, ay] = points[i];
-    const dx = bx - ax, dy = by - ay;
-    const f = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
-    return Math.hypot(x - ax - f * dx, y - ay - f * dy);
-  }));
+const source = fileURLToPath(new URL("./assets/sterililog-app-mark.webp", import.meta.url));
+const publicDir = new URL("../public/", import.meta.url);
+const iconDir = new URL("icons/", publicDir);
+await mkdir(iconDir, { recursive: true });
+
+// The full master keeps the mark inside the maskable safe area. Standard
+// icons use a tighter crop so the mark stays readable at small sizes.
+const standardCrop = { left: 67, top: 47, width: 890, height: 890 };
+function resizeIcon(size, maskable = false) {
+  const image = sharp(source);
+  if (!maskable) image.extract(standardCrop);
+  return image.resize(size, size);
 }
-function chunk(type, bytes) {
-  const all = Buffer.concat([Buffer.from(type), bytes]);
-  const result = Buffer.alloc(all.length + 8);
-  result.writeUInt32BE(bytes.length, 0);
-  all.copy(result, 4);
-  result.writeUInt32BE(crc32(all), result.length - 4);
-  return result;
+
+const sizes = [16, 32, 48];
+const images = await Promise.all(sizes.map(size => resizeIcon(size).ensureAlpha().png().toBuffer()));
+const directory = Buffer.alloc(6 + 16 * sizes.length);
+directory.writeUInt16LE(1, 2); // ICO file type
+directory.writeUInt16LE(sizes.length, 4);
+
+let offset = directory.length;
+for (const [index, size] of sizes.entries()) {
+  const entry = 6 + index * 16;
+  directory[entry] = size;
+  directory[entry + 1] = size;
+  directory.writeUInt16LE(1, entry + 4);
+  directory.writeUInt16LE(32, entry + 6);
+  directory.writeUInt32LE(images[index].length, entry + 8);
+  directory.writeUInt32LE(offset, entry + 12);
+  offset += images[index].length;
 }
-for (const [file, side, maskable] of [["icon-192.png",192,false],["icon-512.png",512,false],["maskable-512.png",512,true],["apple-touch-icon.png",180,false]]) {
-  const row = side * 3 + 1;
-  const bitmap = Buffer.alloc(side * row);
-  const scale = maskable ? 0.68 : 0.79;
-  for (let y = 0; y < side; y++) {
-    for (let x = 0; x < side; x++) {
-      const pos = y * row + x * 3 + 1;
-      const sx = (x / side * 100 - 50) / scale + 50;
-      const sy = (y / side * 100 - 50) / scale + 50;
-      const mark = Math.min(distance(sx, sy, shield), distance(sx, sy, check));
-      const blend = Math.max(0, Math.min(1, (2.45 - mark) * side / 100));
-      const shade = (x + y) / (side * 2);
-      [13 + 5 * shade, 102 + 26 * shade, 93 + 20 * shade].forEach((colored, channel) => { bitmap[pos + channel] = Math.round(colored + (255 - colored) * blend); });
-    }
-  }
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(side, 0); header.writeUInt32BE(side, 4); header[8] = 8; header[9] = 2;
-  await writeFile(new URL(file, target), Buffer.concat([Buffer.from("89504e470d0a1a0a","hex"),
-    chunk("IHDR", header), chunk("IDAT", deflateSync(bitmap)), chunk("IEND", Buffer.alloc(0))]));
-}
+
+const icons = [
+  { name: "icon-192.png", size: 192 },
+  { name: "icon-512.png", size: 512 },
+  { name: "maskable-512.png", size: 512, maskable: true },
+  { name: "apple-touch-icon.png", size: 180 },
+];
+await Promise.all([
+  writeFile(new URL("favicon.ico", publicDir), Buffer.concat([directory, ...images])),
+  ...icons.map(async ({ name, size, maskable }) =>
+    writeFile(new URL(name, iconDir), await resizeIcon(size, maskable).png({ palette: true, colours: 128 }).toBuffer())),
+]);

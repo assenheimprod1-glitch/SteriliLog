@@ -42,6 +42,8 @@ To use the local Supabase stack, start Docker and run `npx supabase start`. Use 
 
 The Google callback terminates at Supabase. Supabase returns the authorization code to the application's `/auth/callback` route, which exchanges it for an SSR session. [Supabase Google OAuth guide](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Supabase redirect URL guide](https://supabase.com/docs/guides/auth/redirect-urls)
 
+For phone testing on the same Wi-Fi, run `npm run dev -- --hostname 0.0.0.0` and open the computer's LAN address on the phone. Add the exact LAN callback, for example `http://192.168.1.20:3000/auth/callback`, to Supabase **Redirect URLs**. For the installed app, use the deployed HTTPS address and its exact callback.
+
 ## Deploy on Vercel
 
 1. Push the repository to your Git provider and import it as a Next.js project in Vercel. Select Node.js 24.x and use the default build command.

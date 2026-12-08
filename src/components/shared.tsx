@@ -1,12 +1,23 @@
+import Image from "next/image";
 import Link from "next/link";
-import { Activity, ArrowLeft, ArrowRight, Check, CircleAlert, Clock3, FileText, FlaskConical, ShieldCheck, X, ListChecks, CircleMinus } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, Check, CircleAlert, Clock3, FileText, FlaskConical, X, ListChecks, CircleMinus } from "lucide-react";
 import { displayStatus, type Cycle, type Language } from "@/lib/domain";
 import { translate } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
-export function Brand() {
-  return <div className="brand"><span className="brand-icon"><ShieldCheck size={24} strokeWidth={2.15} /></span><span dir="ltr">Sterili<span>Log</span></span></div>;
+export function Brand({ full = false }: { full?: boolean }) {
+  return (
+    <div className={cn("brand", full && "brand-full")} dir={full ? "ltr" : undefined}>
+      {full
+        ? <Image className="brand-symbol" src="/icons/sterililog-logo.webp" alt="" width={230} height={321} unoptimized loading="eager" />
+        : <Image className="brand-icon" src="/icons/icon-192.png" alt="" width={42} height={42} unoptimized />}
+      <span className="brand-text">
+        <span className="brand-name" dir="ltr">Sterili<span>Log</span></span>
+        {full && <span className="brand-tagline" dir="rtl" lang="he">יומן בקרה לעיקור</span>}
+      </span>
+    </div>
+  );
 }
 
 export function DirectionArrow({ language, size = 17 }: { language: Language; size?: number }) {
