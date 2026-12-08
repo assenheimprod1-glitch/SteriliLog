@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.npm-cache/
+.sterililog-demo/
+.env*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+test-results-oauth/
+*.tsbuildinfo
+next-env.d.ts
+supabase/.temp/
+supabase/.branches/

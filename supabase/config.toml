@@ -1,0 +1,37 @@
+project_id = "sterililog"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/auth/callback"]
+enable_signup = true
+
+[storage]
+enabled = true
+file_size_limit = "1MiB"
+
+# For a local Google integration test, enable the provider here and set these
+# variables in your local CLI environment before starting the stack.
+[auth.external.google]
+enabled = false
+client_id = "env(STERILILOG_GOOGLE_CLIENT_ID)"
+secret = "env(STERILILOG_GOOGLE_CLIENT_SECRET)"
+redirect_uri = "http://127.0.0.1:54321/auth/v1/callback"
